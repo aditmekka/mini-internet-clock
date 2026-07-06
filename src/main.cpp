@@ -14,6 +14,8 @@ static const unsigned char PROGMEM image_FaceConfused_bits[] = {0x01,0x00,0x01,0
 static const unsigned char PROGMEM image_weather_humidity_bits[] = {0x00,0x30,0x00,0x00,0x30,0x00,0x00,0x30,0x00,0x00,0x30,0x00,0x00,0xf0,0x00,0x00,0xf0,0x00,0x00,0xfc,0x00,0x00,0xfc,0x00,0x03,0xfc,0x00,0x03,0xfc,0x00,0x03,0xff,0x00,0x03,0xff,0x00,0x0f,0xff,0xc0,0x0f,0xff,0xc0,0x0f,0xff,0xc0,0x0f,0xff,0xc0,0x3f,0xfc,0xf0,0x3f,0xfc,0xf0,0x3f,0xff,0x30,0x3f,0xff,0x30,0xff,0xff,0x3c,0xff,0xff,0x3c,0xff,0xff,0xfc,0xff,0xff,0xfc,0x3f,0xff,0xf0,0x3f,0xff,0xf0,0x3f,0xff,0xf0,0x3f,0xff,0xf0,0x0f,0xff,0xc0,0x0f,0xff,0xc0,0x00,0xff,0x00,0x00,0xff,0x00};
 static const unsigned char PROGMEM image_weather_temperature_bits[] = {0x03,0xf0,0x00,0x00,0x03,0xf0,0x00,0x00,0x0c,0x0c,0x00,0x0c,0x0c,0x0c,0x00,0x0c,0x0c,0xcf,0x00,0x33,0x0c,0xcf,0x00,0x33,0x0c,0xcc,0x00,0x0c,0x0c,0xcc,0x00,0x0c,0x0c,0xcf,0x0f,0xc0,0x0c,0xcf,0x0f,0xc0,0x0c,0xcc,0x3c,0x00,0x0c,0xcc,0x3c,0x00,0x0c,0xcf,0x30,0x00,0x0c,0xcf,0x30,0x00,0x0c,0xcc,0x30,0x00,0x0c,0xcc,0x30,0x00,0x0c,0xcc,0x3c,0x00,0x0c,0xcc,0x3c,0x00,0x30,0xc3,0x0f,0xc0,0x30,0xc3,0x0f,0xc0,0xc3,0xf0,0xc0,0x00,0xc3,0xf0,0xc0,0x00,0xcc,0xfc,0xc0,0x00,0xcc,0xfc,0xc0,0x00,0xcf,0xfc,0xc0,0x00,0xcf,0xfc,0xc0,0x00,0xc3,0xf0,0xc0,0x00,0xc3,0xf0,0xc0,0x00,0x30,0x03,0x00,0x00,0x30,0x03,0x00,0x00,0x0f,0xfc,0x00,0x00,0x0f,0xfc,0x00,0x00};
 
+//#define DEBUG_MODE
+
 enum timeOfDay{
     DAY,
     NIGHT
@@ -21,31 +23,34 @@ enum timeOfDay{
 
 timeOfDay currentTimeOfDay = DAY;
 
-#define SSID "MonsterchipRP"
-#define PASS "170845G718"
+const char* ssid = "Ashera's-Net";
+const char* pass = "07190008";
 
 #define BLK_PIN 10
 #define LDR_PIN 2
 
 uint8_t S1, S2, M1, M2, day, month, year;
 
-void setup_init();
+void update_clock();
+void start_sequence();
 void sample_sensor();
 void main_screen(void);
 
-uint16_t ldr = 0;
+uint16_t raw_ldr = 0;
 
 void setup(){
-    setup_init();
-
-    tft.init();
-    tft.invertDisplay(false);
-    tft.setRotation(0);
-    tft.fillScreen(0xFFFF);
+    start_sequence();
 }
 
-void loop(){
+void loop() {
+    static uint32_t lastClockUpdate = 0;
+
     sample_sensor();
+
+    if (millis() - lastClockUpdate >= 1000) {
+        lastClockUpdate = millis();
+        update_clock();
+    }
 
     main_screen();
 }
@@ -57,66 +62,96 @@ void sample_sensor(){
     if(current_tick - last_tick >= 500){
         last_tick = current_tick;
 
-        ldr = analogRead(LDR_PIN);
-        Serial.println(ldr);
+        raw_ldr = analogRead(LDR_PIN);
     }
 }
 
-void wifi_connect(){
-    WiFi.begin(SSID, PASS);
-    while (WiFi.status() != WL_CONNECTED) {
-        delay(500);
-        Serial.print(".");
-    }
-    Serial.println("\nWiFi connected");
+void draw_wifi_connecting(){
+    static uint8_t second;
+
+    tft.fillScreen(0xFFFF);
+    tft.setTextSize(1);
+    tft.setTextColor(0x0);
+    tft.setFreeFont(&Petme8x8);
+    tft.drawString("Connecting", 0, 0);
+    tft.setFreeFont(&Crashnumberingserif_KVjW32pt7b);
+    tft.drawNumber(second, 20, 40);
+    second += 1;
+    delay(1000);
 }
 
-void ntp_setup(){
-    // GMT+7 (Indonesia WIB)
-    configTime(7 * 3600, 0,
-               "pool.ntp.org",
-               "time.nist.gov");
+void wifi_ntp_setup(){
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, pass);
+    WiFi.setTxPower(WIFI_POWER_8_5dBm);
 
+    configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
     struct tm timeinfo;
-    while (!getLocalTime(&timeinfo)) {
-        Serial.println("Waiting for NTP...");
-        delay(500);
-    }
 
-    Serial.println("Time synchronized!");
+    while(WiFi.status() != WL_CONNECTED || !getLocalTime(&timeinfo)){
+        draw_wifi_connecting();            
+    }
 }
 
-void setup_init(){
-    Serial.begin(115200);
+void start_sequence(){
+    #ifdef DEBUG_MODE
+        Serial.begin(115200);
+    #endif
 
-    wifi_connect();
-    ntp_setup();
-
-    pinMode(BLK_PIN, OUTPUT);
     pinMode(LDR_PIN, INPUT);
+    pinMode(BLK_PIN, OUTPUT);
     digitalWrite(BLK_PIN, LOW);
-}
 
-void updateTimeDigits()
-{
+    tft.init();
+    tft.invertDisplay(false);
+    tft.setRotation(0);
+    tft.fillScreen(0xFFFF);
+
+    wifi_ntp_setup();
+
+    tft.fillScreen(0xFFFF);
+}   
+
+void update_clock() {
     struct tm timeinfo;
-    if (!getLocalTime(&timeinfo))
+
+    if (!getLocalTime(&timeinfo)) {
         return;
+    }
 
     int hour = timeinfo.tm_hour;
     int minute = timeinfo.tm_min;
 
     S1 = hour / 10;
     S2 = hour % 10;
+
     M1 = minute / 10;
     M2 = minute % 10;
 
     day = timeinfo.tm_mday;
     month = timeinfo.tm_mon + 1;
-    year = timeinfo.tm_year % 100;;
+    year = (timeinfo.tm_year + 1900) % 100;
+
+    currentTimeOfDay =
+        (hour >= 6 && hour < 18) ? DAY : NIGHT;
 }
 
 void draw_clock_date(){
+    char dayStr[3];
+    char monthStr[3];
+    char yearStr[3];
+
+    static uint8_t M2_old = -1;
+
+    if(M2 != M2_old){
+        M2_old = M2;
+        tft.fillRect(0, 0, 76, 100, 0xFFFF);
+    }
+
+    snprintf(dayStr, sizeof(dayStr), "%02d", day);
+    snprintf(monthStr, sizeof(monthStr), "%02d", month);
+    snprintf(yearStr, sizeof(yearStr), "%02d", year);
+
     tft.setTextSize(1);
     tft.setTextColor(0x0);
 
@@ -129,9 +164,9 @@ void draw_clock_date(){
 
     //date
     tft.setFreeFont(&Petme8x8);
-    tft.drawNumber(day, 59, 2);    
-    tft.drawNumber(month, 59, 12);  
-    tft.drawNumber(year, 59, 22);   
+    tft.drawString(dayStr, 59, 2);    
+    tft.drawString(monthStr, 59, 12);  
+    tft.drawString(yearStr, 59, 22);   
 
     //cosmetics
     switch(currentTimeOfDay){
@@ -155,20 +190,10 @@ void draw_temp_humi(){
     tft.drawBitmap(1, 135, image_weather_humidity_bits, 22, 32, 0x0);
     tft.setFreeFont(&FreeSans9pt7b);
     tft.fillRect(26, 153, 50, 20, TFT_WHITE);
-    tft.drawNumber(ldr, 26, 153);
+    tft.drawNumber(raw_ldr, 26, 153);
 }
 
 void main_screen(){
-    uint32_t current_tick = millis();
-    static uint32_t last_tick_clock = -30000;
-
-    if(current_tick - last_tick_clock >= 30000){
-        last_tick_clock = current_tick;
-
-        updateTimeDigits();
-        tft.fillRect(0, 0, 75, 95, 0xFFFF);
-        draw_clock_date();
-    }
-
+    draw_clock_date();
     draw_temp_humi();
 }
